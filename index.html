@@ -41,7 +41,7 @@ body{margin:0;background:radial-gradient(ellipse at 50% -20%,#17313a 0,#090e12 5
 <header class="hero">
 <div class="eyebrow">A GLOBAL CHALLENGE</div>
 <h1>THE WORLD<br>DECIDES.</h1>
-<p>One global question. Two sides. Verified participation will reopen after secure payment testing is complete.</p>
+<p>One global question. Two sides. Choose a side, then continue to secure PayPal checkout.</p>
 <div class="price" id="paymentState">Checking secure payment status…</div>
 </header>
 
@@ -71,6 +71,7 @@ const API_URL = "https://br-solitary-lab-aqqdeo0r-worldvoteipn.compute.c-8.us-ea
 const RESULTS_URL = API_URL + "/results";
 let choice = null;
 let paymentsReady = false;
+let paymentBusy = false;
 const buttons = [...document.querySelectorAll(".choice")];
 const pay = document.getElementById("pay");
 const statusEl = document.getElementById("status");
@@ -78,12 +79,14 @@ const statusEl = document.getElementById("status");
 buttons.forEach(button => button.addEventListener("click", () => {
   choice = button.dataset.choice;
   buttons.forEach(item => item.classList.toggle("selected", item === button));
-  pay.disabled = !paymentsReady;
+  pay.disabled = false;
+  pay.textContent = "PAY $1 WITH PAYPAL";
   statusEl.textContent = "";
 }));
 
 pay.addEventListener("click", async () => {
-  if (!paymentsReady || !choice) return;
+  if (!choice || paymentBusy) return;
+  paymentBusy = true;
   pay.disabled = true;
   pay.textContent = "Connecting to PayPal…";
   statusEl.textContent = "Creating your secure $1 payment. No vote is counted yet.";
@@ -92,13 +95,15 @@ pay.addEventListener("click", async () => {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ choice })
     });
-    const data = await response.json();
-    if (!response.ok || !data.approvalUrl) throw new Error(data.error || "PAYMENT_SETUP_FAILED");
-    window.location.assign(data.approvalUrl);
-  } catch (_) {
-    statusEl.textContent = "Payment could not be started. Please try again later.";
-    pay.disabled = false;
-    pay.textContent = "PAY $1 WITH PAYPAL";
+    const data = await response.json().catch(() => ({}));
+    const approvalUrl = data.approvalUrl || data.approveUrl || data.links?.find(link => link.rel === "payer-action" || link.rel === "approve")?.href;
+    if (!response.ok || !approvalUrl) throw new Error(data.error || data.message || `PayPal checkout could not start (HTTP ${response.status}).`);
+    window.location.assign(approvalUrl);
+  } catch (error) {
+    statusEl.textContent = error?.message || "PayPal checkout could not start. Please try again.";
+    paymentBusy = false;
+    pay.disabled = !choice;
+    pay.textContent = "RETRY PAYPAL PAYMENT";
   }
 });
 
@@ -126,13 +131,10 @@ async function checkPaymentStatus() {
     const data = await response.json();
     paymentsReady = response.ok && data.payments === true;
   } catch (_) { paymentsReady = false; }
-  document.getElementById("paymentState").textContent = paymentsReady
-    ? "$1 USD · SECURE PAYPAL PAYMENT" : "PAID VOTING TEMPORARILY PAUSED";
-  document.getElementById("introStatus").textContent = paymentsReady
-    ? "Choose your side. Your vote is counted only after PayPal confirms payment."
-    : "We are completing secure payment setup. No payments or votes are being accepted right now.";
-  pay.textContent = paymentsReady ? "PAY $1 WITH PAYPAL" : "PAID VOTING TEMPORARILY PAUSED";
-  pay.disabled = !paymentsReady || !choice;
+  document.getElementById("paymentState").textContent = "$1 USD · PAYPAL CHECKOUT";
+  document.getElementById("introStatus").textContent = "Choose MALE or FEMALE, then continue to PayPal. Your vote is counted only after payment verification.";
+  pay.textContent = "PAY $1 WITH PAYPAL";
+  pay.disabled = !choice;
 }
 
 async function handlePaymentReturn() {
@@ -148,7 +150,7 @@ async function handlePaymentReturn() {
   try {
     const response = await fetch(API_URL + "/capture-order", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ orderID })
+      body: JSON.stringify({ orderID, orderId: orderID })
     });
     const data = await response.json();
     if (!response.ok || !data.success) throw new Error(data.error || "PAYMENT_NOT_VERIFIED");
@@ -157,6 +159,7 @@ async function handlePaymentReturn() {
   } catch (_) {
     statusEl.textContent = "We could not verify this payment automatically. Please contact support before trying again.";
   } finally {
+    paymentBusy = false;
     history.replaceState({}, "", window.location.pathname);
   }
 }
