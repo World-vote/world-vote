@@ -1,0 +1,142 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WORLD VOTE — One Vote</title>
+<style>
+:root{color-scheme:dark;--bg:#090e12;--panel:#111a20;--muted:#9aabb5;--teal:#62d3cf;--line:#26343c}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% -20%,#17313a 0,#090e12 55%);color:#f4f7f8;font:16px/1.5 system-ui,Arial,sans-serif}
+.wrap{width:min(920px,92%);margin:auto;padding:38px 0 60px}
+.top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;letter-spacing:.18em}
+.logo{font-weight:900;letter-spacing:.12em;color:#fff;font-size:19px}
+.hero{text-align:center;padding:65px 0 35px}
+.eyebrow{color:var(--teal);letter-spacing:.22em;font-size:12px;font-weight:700}
+.hero h1{font-size:clamp(42px,9vw,82px);line-height:.98;letter-spacing:-.06em;margin:18px 0}
+.hero p{color:var(--muted);max-width:580px;margin:18px auto}
+.price{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:8px 17px;color:#dce7eb;margin-top:12px}
+.panel{background:linear-gradient(145deg,#121e25,#0d151b);border:1px solid var(--line);border-radius:22px;padding:26px;margin:18px 0;box-shadow:0 20px 60px #0005}
+.panel h2{margin:0 0 8px;font-size:20px}
+.muted{color:var(--muted)}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:22px 0}
+.choice{border:1px solid #33464f;background:#0c1419;color:#fff;border-radius:16px;padding:25px 12px;font-size:21px;font-weight:750;cursor:pointer}
+.choice.selected{border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal);background:#10282b}
+.cta{width:100%;border:0;border-radius:99px;background:var(--teal);color:#062023;padding:17px;font-size:17px;font-weight:850;cursor:pointer}
+.cta:disabled{opacity:.45;cursor:not-allowed}
+.bar{height:13px;background:#24343b;border-radius:99px;overflow:hidden;display:flex;margin:18px 0}
+.bar span:first-child{background:#65c9d0}
+.bar span:last-child{background:#b88ad9}
+.counts{display:flex;justify-content:space-between;color:#dce7eb;font-size:14px}
+.notice{border-left:3px solid #d8a85a;padding:10px 13px;color:#c9d2d7;font-size:13px;margin-top:18px}
+.status{min-height:24px;margin-top:15px;color:var(--teal);text-align:center}
+.footer{text-align:center;color:#71838c;font-size:12px;padding-top:20px}
+@media(max-width:560px){.choices{grid-template-columns:1fr}.hero{padding-top:45px}.panel{padding:20px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<div class="top"><div class="logo">WORLD VOTE</div><div>ONE PERSON · ONE VOTE</div></div>
+<header class="hero">
+<div class="eyebrow">A GLOBAL CHALLENGE</div>
+<h1>THE WORLD<br>DECIDES.</h1>
+<p>One global question. Two sides. Every verified participant counts once.</p>
+<div class="price">Participation: $1 USD</div>
+</header>
+
+<section class="panel">
+<h2>Choose your side</h2>
+<p class="muted">Your choice is attached to your payment and counted only after PayPal confirms it.</p>
+<div class="choices">
+<button class="choice" data-choice="male">♂ &nbsp; MALE</button>
+<button class="choice" data-choice="female">♀ &nbsp; FEMALE</button>
+</div>
+<button class="cta" id="pay" disabled>CONTINUE TO SECURE PAYMENT · $1</button>
+<div class="status" id="status" role="status"></div>
+<div class="notice">This is a paid opinion poll, not a prize draw. One vote per PayPal account is intended; it cannot prove one vote per human being.</div>
+</section>
+
+<section class="panel">
+<h2>Live verified results</h2>
+<div class="bar"><span id="maleBar" style="width:50%"></span><span id="femaleBar" style="width:50%"></span></div>
+<div class="counts"><span>MALE <b id="maleCount">0</b></span><span>FEMALE <b id="femaleCount">0</b></span></div>
+<p class="muted" id="total">0 verified votes</p>
+</section>
+<div class="footer">WORLD VOTE · Secure checkout powered by PayPal</div>
+</main>
+
+<script>
+let choice=null;
+const buttons=[...document.querySelectorAll('.choice')];
+const pay=document.getElementById('pay');
+const statusEl=document.getElementById('status');
+
+buttons.forEach(b=>b.addEventListener('click',()=>{
+choice=b.dataset.choice;
+buttons.forEach(x=>x.classList.toggle('selected',x===b));
+pay.disabled=false;
+statusEl.textContent='';
+}));
+
+pay.addEventListener('click',async()=>{
+if(!choice)return;
+pay.disabled=true;
+statusEl.textContent='Creating your secure PayPal checkout…';
+try{
+const r=await fetch('/api/create-order',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({choice})
+});
+const d=await r.json();
+if(!r.ok)throw new Error(d.error||'Unable to create checkout');
+location.href=d.approveUrl;
+}catch(e){
+statusEl.textContent=e.message;
+pay.disabled=false;
+}
+});
+
+async function refresh(){
+try{
+const r=await fetch('/api/results');
+const d=await r.json();
+const total=d.total||0;
+document.getElementById('maleCount').textContent=d.male;
+document.getElementById('femaleCount').textContent=d.female;
+document.getElementById('total').textContent=total+' verified votes';
+document.getElementById('maleBar').style.width=(total?d.male/total*100:50)+'%';
+document.getElementById('femaleBar').style.width=(total?d.female/total*100:50)+'%';
+}catch{}
+}
+
+(async()=>{
+const q=new URLSearchParams(location.search);
+if(q.get('payment')==='return'){
+const vote=q.get('vote');
+const orderId=q.get('token');
+if(vote&&orderId){
+statusEl.textContent='Verifying your payment with PayPal…';
+try{
+const r=await fetch('/api/capture-order',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({voteId:vote,orderId})
+});
+const d=await r.json();
+statusEl.textContent=d.message||d.error||'Payment status unknown';
+}catch{
+statusEl.textContent='We could not verify this payment yet.';
+}
+history.replaceState({},'',location.pathname);
+}
+}else if(q.get('payment')==='cancel'){
+statusEl.textContent='Payment cancelled. No vote was recorded.';
+history.replaceState({},'',location.pathname);
+}
+refresh();
+})();
+</script>
+</body>
+</html>
