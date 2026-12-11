@@ -42,17 +42,17 @@ body{margin:0;background:radial-gradient(ellipse at 50% -20%,#17313a 0,#090e12 5
 <div class="eyebrow">A GLOBAL CHALLENGE</div>
 <h1>THE WORLD<br>DECIDES.</h1>
 <p>One global question. Two sides. Verified participation will reopen after secure payment testing is complete.</p>
-<div class="price">PAID VOTING TEMPORARILY PAUSED</div>
+<div class="price" id="paymentState">Checking secure payment status…</div>
 </header>
 
 <section class="panel">
 <h2>Choose your side</h2>
-<p class="muted">We are completing secure payment verification. No payments or votes are being accepted right now.</p>
+<p class="muted" id="introStatus">Choose your side. Payment is securely verified before a vote is counted.</p>
 <div class="choices">
 <button class="choice" data-choice="male">♂ &nbsp; MALE</button>
 <button class="choice" data-choice="female">♀ &nbsp; FEMALE</button>
 </div>
-<button class="cta" id="pay" disabled>PAID VOTING TEMPORARILY PAUSED</button>
+<button class="cta" id="pay" disabled>Checking payment status…</button>
 <div class="status" id="status" role="status"></div>
 <div class="notice">This is a paid opinion poll, not a prize draw. One vote per PayPal account is intended; it cannot prove one vote per human being.</div>
 </section>
@@ -67,12 +67,10 @@ body{margin:0;background:radial-gradient(ellipse at 50% -20%,#17313a 0,#090e12 5
 </main>
 
 <script>
-const PAYMENT_LINKS = {
-  male: "https://www.paypal.com/ncp/payment/NTSGML9BRQUN8",
-  female: "https://www.paypal.com/ncp/payment/XSGUE5LQKBNPJ"
-};
-const RESULTS_URL = "https://br-solitary-lab-aqqdeo0r-worldvoteipn.compute.c-8.us-east-1.aws.neon.tech/results";
+const API_URL = "https://br-solitary-lab-aqqdeo0r-worldvoteipn.compute.c-8.us-east-1.aws.neon.tech";
+const RESULTS_URL = API_URL + "/results";
 let choice = null;
+let paymentsReady = false;
 const buttons = [...document.querySelectorAll(".choice")];
 const pay = document.getElementById("pay");
 const statusEl = document.getElementById("status");
@@ -80,12 +78,28 @@ const statusEl = document.getElementById("status");
 buttons.forEach(button => button.addEventListener("click", () => {
   choice = button.dataset.choice;
   buttons.forEach(item => item.classList.toggle("selected", item === button));
-  pay.disabled = false;
+  pay.disabled = !paymentsReady;
   statusEl.textContent = "";
 }));
 
-pay.addEventListener("click", () => {
-  statusEl.textContent = "Paid voting is temporarily paused while secure payment verification is completed. No payment has been taken.";
+pay.addEventListener("click", async () => {
+  if (!paymentsReady || !choice) return;
+  pay.disabled = true;
+  pay.textContent = "Connecting to PayPal…";
+  statusEl.textContent = "Creating your secure $1 payment. No vote is counted yet.";
+  try {
+    const response = await fetch(API_URL + "/create-order", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ choice })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.approvalUrl) throw new Error(data.error || "PAYMENT_SETUP_FAILED");
+    window.location.assign(data.approvalUrl);
+  } catch (_) {
+    statusEl.textContent = "Payment could not be started. Please try again later.";
+    pay.disabled = false;
+    pay.textContent = "PAY $1 WITH PAYPAL";
+  }
 });
 
 async function refresh() {
@@ -101,13 +115,56 @@ async function refresh() {
     document.getElementById("total").textContent = total.toLocaleString() + " verified votes";
     document.getElementById("maleBar").style.width = (total ? male / total * 100 : 50) + "%";
     document.getElementById("femaleBar").style.width = (total ? female / total * 100 : 50) + "%";
-  } catch (error) {
+  } catch (_) {
     document.getElementById("total").textContent = "Live results are temporarily unavailable.";
   }
 }
 
+async function checkPaymentStatus() {
+  try {
+    const response = await fetch(API_URL + "/health", { cache: "no-store" });
+    const data = await response.json();
+    paymentsReady = response.ok && data.payments === true;
+  } catch (_) { paymentsReady = false; }
+  document.getElementById("paymentState").textContent = paymentsReady
+    ? "$1 USD · SECURE PAYPAL PAYMENT" : "PAID VOTING TEMPORARILY PAUSED";
+  document.getElementById("introStatus").textContent = paymentsReady
+    ? "Choose your side. Your vote is counted only after PayPal confirms payment."
+    : "We are completing secure payment setup. No payments or votes are being accepted right now.";
+  pay.textContent = paymentsReady ? "PAY $1 WITH PAYPAL" : "PAID VOTING TEMPORARILY PAUSED";
+  pay.disabled = !paymentsReady || !choice;
+}
+
+async function handlePaymentReturn() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("payment") === "cancel") {
+    statusEl.textContent = "Payment cancelled. No vote was recorded.";
+    history.replaceState({}, "", window.location.pathname);
+    return;
+  }
+  const orderID = params.get("token");
+  if (params.get("payment") !== "return" || !orderID) return;
+  statusEl.textContent = "PayPal returned your payment. Verifying it securely…";
+  try {
+    const response = await fetch(API_URL + "/capture-order", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orderID })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || "PAYMENT_NOT_VERIFIED");
+    statusEl.textContent = "Payment verified. Your vote has been counted. Thank you!";
+    await refresh();
+  } catch (_) {
+    statusEl.textContent = "We could not verify this payment automatically. Please contact support before trying again.";
+  } finally {
+    history.replaceState({}, "", window.location.pathname);
+  }
+}
+
+checkPaymentStatus().then(handlePaymentReturn);
 refresh();
 setInterval(refresh, 20000);
 </script>
 </body>
 </html>
+
